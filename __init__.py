@@ -24,8 +24,14 @@ Para instalar librerias se debe ingresar por terminal a la carpeta "libs"
 
 """
 from time import sleep
+import math
 import json
 import requests
+
+
+DEFAULT_CONNECT_TIMEOUT = 30
+DEFAULT_READ_TIMEOUT = 300
+GET_READ_TIMEOUT = 60
 
 import shutil
 from xml import *
@@ -63,6 +69,40 @@ class AbbyyOnlineSdk:
     Password = "password"
     Proxies = {}
 
+    @staticmethod
+    def _http_request(method, url, timeout=None, **kwargs):
+        import requests
+
+        default_connect_timeout = 30
+        default_read_timeout = 300
+        get_read_timeout = 60
+
+        if timeout is None:
+            timeout = GetParams("timeout_opcional")
+        if timeout in (None, ""):
+            timeout = (default_connect_timeout,
+                       get_read_timeout if method.upper() == "GET" else default_read_timeout)
+        else:
+            message = "El timeout debe ser un número finito mayor que 0 segundos."
+            try:
+                values = timeout if isinstance(timeout, (tuple, list)) else (timeout, timeout)
+                if len(values) != 2:
+                    raise ValueError
+                timeout = tuple(float(value) for value in values)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError(message)
+            if not all(math.isfinite(value) and value > 0 for value in timeout):
+                raise ValueError(message)
+
+        try:
+            return requests.request(method, url, timeout=timeout, **kwargs)
+        except requests.exceptions.ConnectTimeout:
+            raise Exception(f"Could not connect within {timeout[0]:g} seconds.")
+        except requests.exceptions.ReadTimeout:
+            raise Exception(f"Server did not respond within {timeout[1]:g} seconds.")
+        except requests.exceptions.ConnectionError as error:
+            raise Exception(f"Connection error: {error}")
+
     def process_image(self, file_path, settings):
         url_params = {
             "language": settings.Language,
@@ -73,7 +113,7 @@ class AbbyyOnlineSdk:
         with open(file_path, 'rb') as image_file:
             image_data = image_file.read()
 
-        response = requests.post(request_url, data=image_data, params=url_params,
+        response = self._http_request('POST', request_url, data=image_data, params=url_params,
                                  auth=(self.ApplicationId, self.Password), proxies=self.Proxies)
 
         # Any response other than HTTP 200 means error - in this case exception will be thrown
@@ -93,7 +133,7 @@ class AbbyyOnlineSdk:
         url_params = {"taskId": task.Id}
         status_url = self.get_request_url("getTaskStatus")
 
-        response = requests.get(status_url, params=url_params,
+        response = self._http_request('GET', status_url, params=url_params,
                                 auth=(self.ApplicationId, self.Password), proxies=self.Proxies)
         task = self.decode_response(response.text)
         return task
@@ -105,7 +145,7 @@ class AbbyyOnlineSdk:
             raise Exception("No download URL found")
             return
 
-        file_response = requests.get(get_result_url, stream=True, proxies=self.Proxies)
+        file_response = self._http_request('GET', get_result_url, stream=True, proxies=self.Proxies)
         with open(output_path, 'wb') as output_file:
             shutil.copyfileobj(file_response.raw, output_file)
 
